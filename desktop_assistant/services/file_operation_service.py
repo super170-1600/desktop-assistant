@@ -1,15 +1,21 @@
-import shutil
 import threading
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
 from desktop_assistant.storage import (
-    APP_ROOT,
+    FILE_OPERATION_LOG_PATH,
     SHORTCUT_STORAGE_DIR,
     desktop_dirs,
     is_inside_folder,
+    storage_dirs,
     unique_path,
+)
+from desktop_assistant.services.import_policy import reference_reason
+from desktop_assistant.services.file_transaction_service import (
+    FileOperationJournal,
+    FileTransactionService,
+    OperationCancelled,
 )
 
 
@@ -22,6 +28,7 @@ class ExternalPathImportThread(QThread):
         self.target_box_index = target_box_index
         self.paths = [Path(path) for path in paths]
         self.cancel_event = threading.Event()
+        self.reference_reasons = {}
 
     def cancel(self):
         self.cancel_event.set()
@@ -32,6 +39,7 @@ class ExternalPathImportThread(QThread):
         failed = []
         completed_units = 0
         cancelled = False
+        transaction_service = FileTransactionService(FileOperationJournal(FILE_OPERATION_LOG_PATH))
 
         self.progress.emit(0, 0, "正在扫描要收纳的项目...")
         total_units = self.count_total_units()
@@ -49,16 +57,26 @@ class ExternalPathImportThread(QThread):
 
             target = None
             source_in_storage = False
+            previous_path = ""
+            operation = None
             try:
-                source_in_storage = is_inside_folder(source, SHORTCUT_STORAGE_DIR)
+                source_in_storage = any(is_inside_folder(source, folder) for folder in storage_dirs())
                 source_on_desktop = any(is_inside_folder(source, folder) for folder in desktop_dirs())
 
-                if source.is_dir() and self.should_keep_as_reference(source):
+                reason = self.should_keep_as_reference(source)
+                if reason:
                     target = source
                     previous_path = ""
                     completed_units += 1
                     self.progress.emit(completed_units, total_units, f"已作为引用加入：{source.name}")
-                    entries.append({"name": source.name, "path": str(source), "kind": "reference"})
+                    entries.append(
+                        {
+                            "name": source.name,
+                            "path": str(source),
+                            "kind": "reference",
+                            "reference_reason": reason,
+                        }
+                    )
                     continue
 
                 if source_in_storage:
@@ -69,38 +87,49 @@ class ExternalPathImportThread(QThread):
                 else:
                     target = unique_path(SHORTCUT_STORAGE_DIR, source.name)
                     if source_on_desktop:
-                        if source.is_dir():
-                            completed_units = self.move_directory(source, target, completed_units, total_units)
-                        else:
-                            self.progress.emit(completed_units, total_units, f"正在移动：{source.name}")
-                            shutil.move(str(source), str(target))
-                            completed_units += 1
                         previous_path = str(source)
-                    elif source.is_dir():
-                        completed_units = self.copy_directory(source, target, completed_units, total_units)
-                        previous_path = ""
+                        operation = transaction_service.transfer(
+                            source,
+                            target,
+                            move=True,
+                            cancel_check=self.cancel_event.is_set,
+                            progress=lambda path: self.progress.emit(
+                                completed_units,
+                                total_units,
+                                f"正在移动：{path.name}",
+                            ),
+                        )
+                        completed_units += max(1, operation.get("signature", {}).get("files", 1))
                     else:
-                        self.progress.emit(completed_units, total_units, f"正在复制：{source.name}")
-                        shutil.copy2(str(source), str(target))
-                        completed_units += 1
+                        operation = transaction_service.transfer(
+                            source,
+                            target,
+                            move=False,
+                            cancel_check=self.cancel_event.is_set,
+                            progress=lambda path: self.progress.emit(
+                                completed_units,
+                                total_units,
+                                f"正在复制：{path.name}",
+                            ),
+                        )
+                        completed_units += max(1, operation.get("signature", {}).get("files", 1))
                         previous_path = ""
 
                 if self.cancel_event.is_set():
                     cancelled = True
-                    if target and not source_in_storage:
-                        self.remove_partial_target(target)
+                    if target and target.exists():
+                        entries.append((str(target), previous_path, operation))
                     break
 
-                entries.append((str(target), previous_path))
+                entries.append((str(target), previous_path, operation if not source_in_storage else None))
                 self.progress.emit(completed_units, total_units, f"已完成：{source.name}")
+            except OperationCancelled as error:
+                cancelled = True
+                operation = error.operation or {}
+                if target and target.exists():
+                    entries.append((str(target), previous_path, operation))
+                break
             except Exception as error:
-                if target and not source_in_storage:
-                    self.remove_partial_target(target)
-                if source.is_dir() and source.exists() and not self.cancel_event.is_set():
-                    entries.append({"name": source.name, "path": str(source), "kind": "reference"})
-                    completed_units += 1
-                    self.progress.emit(completed_units, total_units, f"复制失败，已改为引用：{source.name}")
-                    continue
                 failed.append(f"{source.name}: {error}")
                 completed_units += 1
                 self.progress.emit(completed_units, total_units, f"处理失败：{source.name}")
@@ -112,7 +141,7 @@ class ExternalPathImportThread(QThread):
         for source in self.paths:
             if self.cancel_event.is_set():
                 break
-            if source.is_dir() and self.should_keep_as_reference(source):
+            if self.should_keep_as_reference(source):
                 total += 1
             elif source.is_dir():
                 total += max(1, self.count_directory_files(source))
@@ -131,58 +160,11 @@ class ExternalPathImportThread(QThread):
             return 1
         return count
 
-    def copy_directory(self, source, target, completed_units, total_units):
-        target.mkdir(parents=True, exist_ok=True)
-        copied_file = False
-
-        for root, dirs, files in os_walk(source):
-            if self.cancel_event.is_set():
-                return completed_units
-
-            root_path = Path(root)
-            target_root = target / root_path.relative_to(source)
-            target_root.mkdir(parents=True, exist_ok=True)
-            for directory in dirs:
-                (target_root / directory).mkdir(parents=True, exist_ok=True)
-
-            for filename in files:
-                if self.cancel_event.is_set():
-                    return completed_units
-
-                source_file = root_path / filename
-                target_file = target_root / filename
-                self.progress.emit(completed_units, total_units, f"正在复制：{source_file.name}")
-                shutil.copy2(str(source_file), str(target_file))
-                copied_file = True
-                completed_units += 1
-                self.progress.emit(completed_units, total_units, f"已复制：{source_file.name}")
-
-        if not copied_file:
-            completed_units += 1
-            self.progress.emit(completed_units, total_units, f"已创建空文件夹：{source.name}")
-
-        return completed_units
-
-    def move_directory(self, source, target, completed_units, total_units):
-        completed_units = self.copy_directory(source, target, completed_units, total_units)
-        if self.cancel_event.is_set():
-            return completed_units
-
-        self.progress.emit(completed_units, total_units, f"正在整理原位置：{source.name}")
-        shutil.rmtree(str(source))
-        return completed_units
-
-    def remove_partial_target(self, target):
-        try:
-            if target.is_dir():
-                shutil.rmtree(str(target))
-            elif target.exists():
-                target.unlink()
-        except OSError:
-            pass
-
     def should_keep_as_reference(self, source):
-        return is_inside_folder(APP_ROOT, source) or is_inside_folder(source, APP_ROOT)
+        key = str(Path(source))
+        if key not in self.reference_reasons:
+            self.reference_reasons[key] = reference_reason(source)
+        return self.reference_reasons[key]
 
 
 def os_walk(folder):

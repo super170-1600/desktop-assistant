@@ -5,6 +5,7 @@ from desktop_assistant.storage import DEFAULT_BOX_ORDER, clean_shortcut_name
 
 GROUP_PREFIX = "group:"
 GROUP_SEPARATOR = "||"
+BOX_PREFIX = "box:"
 
 
 def box_name(config, box_index):
@@ -14,6 +15,13 @@ def box_name(config, box_index):
     return boxes[box_index].get("name", f"box-{box_index}")
 
 
+def box_identity(config, box_index):
+    boxes = config.get("boxes", [])
+    if not 0 <= box_index < len(boxes):
+        return ""
+    return str(boxes[box_index].get("id", "")).strip() or box_name(config, box_index)
+
+
 def box_index_by_name(config, name):
     for index, box in enumerate(config.get("boxes", [])):
         if box.get("name") == name:
@@ -21,120 +29,135 @@ def box_index_by_name(config, name):
     return -1
 
 
+def box_index_by_identity(config, identity):
+    for index, box in enumerate(config.get("boxes", [])):
+        if identity in {box.get("id"), box.get("name")}:
+            return index
+    return -1
+
+
 def normalize_container_groups(config):
-    box_names = {box.get("name") for box in config.get("boxes", [])}
+    valid_identities = {box_identity(config, index) for index, _box in enumerate(config.get("boxes", []))}
     normalized = []
-    used = set()
 
     for group in config.get("container_groups", []):
         clean_group = []
-        for name in group:
-            if name in box_names and name not in clean_group:
-                clean_group.append(name)
+        for member in group:
+            index = box_index_by_identity(config, member)
+            identity = box_identity(config, index)
+            if identity in valid_identities and identity not in clean_group:
+                clean_group.append(identity)
         if len(clean_group) < 2:
             continue
         normalized.append(clean_group)
-        used.update(clean_group)
 
     config["container_groups"] = normalized
     return normalized
 
 
-def group_key_for_names(names):
-    return GROUP_PREFIX + GROUP_SEPARATOR.join(names)
+def group_key_for_identities(identities):
+    return GROUP_PREFIX + GROUP_SEPARATOR.join(identities)
 
 
 def group_key_for_indices(config, indices):
-    names = [box_name(config, index) for index in indices]
-    names = [name for name in names if name]
-    if len(names) == 1:
-        index = box_index_by_name(config, names[0])
-        return str(index)
-    return group_key_for_names(names)
+    identities = [box_identity(config, index) for index in indices]
+    identities = [identity for identity in identities if identity]
+    if len(identities) == 1:
+        return BOX_PREFIX + identities[0]
+    return group_key_for_identities(identities)
 
 
 def group_indices_for_box(config, box_index):
-    name = box_name(config, box_index)
-    if not name:
+    identity = box_identity(config, box_index)
+    if not identity:
         return []
 
     for group in normalize_container_groups(config):
-        if name in group:
-            return [box_index_by_name(config, group_name) for group_name in group if box_index_by_name(config, group_name) >= 0]
+        if identity in group:
+            return [
+                box_index_by_identity(config, group_identity)
+                for group_identity in group
+                if box_index_by_identity(config, group_identity) >= 0
+            ]
 
     return [box_index]
 
 
 def grouped_container_indices(config):
     groups = normalize_container_groups(config)
-    grouped_names = {name for group in groups for name in group}
+    grouped_identities = {identity for group in groups for identity in group}
     result = []
 
     for group in groups:
-        indices = [box_index_by_name(config, name) for name in group]
+        indices = [box_index_by_identity(config, identity) for identity in group]
         indices = [index for index in indices if index >= 0]
         if indices:
             result.append(indices)
 
     for index, box in enumerate(config.get("boxes", [])):
-        if box.get("name") not in grouped_names:
+        if box_identity(config, index) not in grouped_identities:
             result.append([index])
 
     return result
 
 
 def merge_container_groups(config, source_box_index, target_box_index):
-    source_names = [box_name(config, index) for index in group_indices_for_box(config, source_box_index)]
-    target_names = [box_name(config, index) for index in group_indices_for_box(config, target_box_index)]
-    merged_names = []
+    source_identities = [box_identity(config, index) for index in group_indices_for_box(config, source_box_index)]
+    target_identities = [box_identity(config, index) for index in group_indices_for_box(config, target_box_index)]
+    merged_identities = []
 
-    for name in target_names + source_names:
-        if name and name not in merged_names:
-            merged_names.append(name)
+    for identity in target_identities + source_identities:
+        if identity and identity not in merged_identities:
+            merged_identities.append(identity)
 
-    if len(merged_names) < 2:
+    if len(merged_identities) < 2:
         return []
 
     config["container_groups"] = [
         group
         for group in normalize_container_groups(config)
-        if not any(name in merged_names for name in group)
+        if not any(identity in merged_identities for identity in group)
     ]
-    config["container_groups"].append(merged_names)
-    return [box_index_by_name(config, name) for name in merged_names if box_index_by_name(config, name) >= 0]
+    config["container_groups"].append(merged_identities)
+    return [
+        box_index_by_identity(config, identity)
+        for identity in merged_identities
+        if box_index_by_identity(config, identity) >= 0
+    ]
 
 
 def detach_box_from_group(config, box_index):
-    name = box_name(config, box_index)
-    if not name:
+    identity = box_identity(config, box_index)
+    if not identity:
         return []
 
     new_groups = []
     detached = False
-    remaining_names = []
+    remaining_identities = []
 
     for group in normalize_container_groups(config):
-        if name not in group:
+        if identity not in group:
             new_groups.append(group)
             continue
 
         detached = True
-        remaining_names = [group_name for group_name in group if group_name != name]
-        if len(remaining_names) >= 2:
-            new_groups.append(remaining_names)
+        remaining_identities = [group_identity for group_identity in group if group_identity != identity]
+        if len(remaining_identities) >= 2:
+            new_groups.append(remaining_identities)
 
     config["container_groups"] = new_groups
     if not detached:
         return []
 
-    return [box_index_by_name(config, group_name) for group_name in remaining_names if box_index_by_name(config, group_name) >= 0]
+    return [
+        box_index_by_identity(config, group_identity)
+        for group_identity in remaining_identities
+        if box_index_by_identity(config, group_identity) >= 0
+    ]
 
 
-def move_app(config, source_box_index, source_app_index, target_box_index):
+def move_app(config, source_box_index, source_app_index, target_box_index, target_app_index=None):
     boxes = config.get("boxes", [])
-    if source_box_index == target_box_index:
-        return False
-
     if not (0 <= source_box_index < len(boxes) and 0 <= target_box_index < len(boxes)):
         return False
 
@@ -144,7 +167,18 @@ def move_app(config, source_box_index, source_app_index, target_box_index):
         return False
 
     app = source_apps.pop(source_app_index)
-    target_apps.append(app)
+    if target_app_index is None:
+        target_apps.append(app)
+        return True
+
+    if source_box_index == target_box_index and target_app_index > source_app_index:
+        target_app_index -= 1
+    target_app_index = max(0, min(target_app_index, len(target_apps)))
+    if source_box_index == target_box_index and target_app_index == source_app_index:
+        source_apps.insert(source_app_index, app)
+        return False
+
+    target_apps.insert(target_app_index, app)
     return True
 
 
@@ -159,6 +193,94 @@ def remove_app(config, box_index, app_index):
 
     apps.pop(app_index)
     return True
+
+
+def _app_name(app):
+    return str(app.get("name", "")).casefold()
+
+
+def _app_path(app):
+    return str(app.get("path", ""))
+
+
+def _app_type(app):
+    path = _app_path(app)
+    if not path:
+        return ("", _app_name(app))
+    if path.casefold().startswith("shell:"):
+        return ("system", _app_name(app))
+
+    target = Path(path)
+    if target.exists() and target.is_dir():
+        return ("folder", _app_name(app))
+    return (target.suffix.casefold().lstrip("."), _app_name(app))
+
+
+def _app_modified_time(app):
+    path = _app_path(app)
+    if not path or path.casefold().startswith("shell:"):
+        return 0
+
+    try:
+        return Path(path).stat().st_mtime
+    except OSError:
+        return 0
+
+
+def app_display_groups(apps):
+    """Group duplicate shortcuts for display without deleting stored entries."""
+    groups = []
+    group_by_key = {}
+    for index, app in enumerate(apps):
+        path = str(app.get("path", "")).strip()
+        normalized_path = path.casefold()
+        suffix = Path(path).suffix.casefold()
+        name = str(app.get("name", "")).strip().casefold()
+
+        # Desktop and Public Desktop often contain separate shortcuts for the
+        # same program.  Fold those by display name, while keeping ordinary
+        # files with the same name distinct.
+        if suffix in {".lnk", ".url"} and name:
+            key = ("shortcut", name)
+        else:
+            key = ("path", normalized_path) if normalized_path else ("entry", index)
+
+        group = group_by_key.get(key)
+        if group is None:
+            group = {"app": app, "app_index": index, "indices": [index]}
+            group_by_key[key] = group
+            groups.append(group)
+        else:
+            group["indices"].append(index)
+
+    return groups
+
+
+def sort_apps(config, box_index, sort_key, reverse=False):
+    boxes = config.get("boxes", [])
+    if not 0 <= box_index < len(boxes):
+        return False
+
+    apps = boxes[box_index].get("apps", [])
+    if len(apps) < 2:
+        return False
+
+    if sort_key == "name":
+        key = lambda app: (_app_name(app), _app_type(app), _app_path(app).casefold())
+    elif sort_key == "type":
+        key = lambda app: (_app_type(app), _app_name(app), _app_path(app).casefold())
+    elif sort_key == "modified":
+        if reverse:
+            key = lambda app: (-_app_modified_time(app), _app_name(app), _app_path(app).casefold())
+        else:
+            key = lambda app: (_app_modified_time(app), _app_name(app), _app_path(app).casefold())
+        reverse = False
+    else:
+        return False
+
+    before = [app.copy() for app in apps]
+    apps.sort(key=key, reverse=reverse)
+    return before != apps
 
 
 def add_app(config, target_box_index, shortcut_path, previous_path=None):

@@ -1,8 +1,17 @@
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, QUrl
-from PySide6.QtGui import QCursor, QDrag
-from PySide6.QtWidgets import QApplication, QPushButton, QScrollBar, QSizePolicy, QStyle, QStyleOptionSlider, QToolButton
+from PySide6.QtGui import QColor, QCursor, QDrag
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsDropShadowEffect,
+    QPushButton,
+    QScrollBar,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionSlider,
+    QToolButton,
+)
 
 
 APP_MIME_TYPE = "application/x-desktop-assistant-app"
@@ -10,7 +19,17 @@ TAB_MIME_TYPE = "application/x-desktop-assistant-tab"
 
 
 class AppButton(QToolButton):
-    def __init__(self, name, path, box_index, app_index, drag_finished=None, menu_requested=None, view_mode="grid"):
+    def __init__(
+        self,
+        name,
+        path,
+        box_index,
+        app_index,
+        drag_finished=None,
+        menu_requested=None,
+        view_mode="grid",
+        activated_requested=None,
+    ):
         super().__init__()
         self.setText(name)
         self.path = path
@@ -18,6 +37,7 @@ class AppButton(QToolButton):
         self.app_index = app_index
         self.drag_finished = drag_finished
         self.menu_requested = menu_requested
+        self.activated_requested = activated_requested
         self.drag_start_position = QPoint()
         self.view_mode = view_mode
         if view_mode == "list":
@@ -29,6 +49,25 @@ class AppButton(QToolButton):
             self.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             self.setIconSize(QSize(40, 40))
         self.setAutoRaise(True)
+        self.setProperty("dragTarget", False)
+
+    def set_drag_target(self, active):
+        if bool(self.property("dragTarget")) == active:
+            return
+
+        self.setProperty("dragTarget", active)
+        if active:
+            effect = QGraphicsDropShadowEffect(self)
+            effect.setBlurRadius(22)
+            effect.setOffset(0, 0)
+            effect.setColor(QColor(80, 160, 255, 210))
+            self.setGraphicsEffect(effect)
+        else:
+            self.setGraphicsEffect(None)
+
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.RightButton and self.menu_requested:
@@ -70,6 +109,14 @@ class AppButton(QToolButton):
             return
 
         super().contextMenuEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.activated_requested:
+            self.activated_requested(self.box_index, self.app_index)
+            event.accept()
+            return
+
+        super().mouseDoubleClickEvent(event)
 
 
 class BoxButton(QPushButton):

@@ -8,6 +8,7 @@ from desktop_assistant import box_model
 from desktop_assistant.constants import ALL_BOXES_VIEW_INDEX
 from desktop_assistant.dialogs import ask_color, show_warning
 from desktop_assistant.storage import save_config
+from desktop_assistant.styles import POPUP_MENU_STYLE
 from desktop_assistant.widgets import APP_MIME_TYPE, AppButton, ContainerTabButton, DragScrollBar
 
 
@@ -31,6 +32,7 @@ class CategoryContainer(QWidget):
         self.expanded_size = QSize(360, 230)
         self.collapsed = False
         self.ready_to_save_geometry = False
+        self.drag_target_button = None
 
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -77,25 +79,12 @@ class CategoryContainer(QWidget):
         self.min_button.setToolTip("隐藏/显示里面的软件")
         self.min_button.clicked.connect(self.toggle_collapsed)
 
-        self.view_button = QPushButton("☷")
-        self.view_button.setObjectName("containerToolButton")
-        self.view_button.setFixedSize(20, 20)
-        self.view_button.clicked.connect(self.toggle_view_mode)
-
-        self.close_button = QPushButton("×")
-        self.close_button.setObjectName("containerToolButton")
-        self.close_button.setFixedSize(20, 20)
-        self.close_button.setToolTip("解散这个收纳盒")
-        self.close_button.clicked.connect(lambda checked=False: self.assistant.dissolve_box(self.box_index))
-
         header_layout.addWidget(self.title_label)
         header_layout.addWidget(self.color_button)
         header_layout.addWidget(self.count_label)
         header_layout.addStretch()
         header_layout.addWidget(self.min_button)
-        header_layout.addWidget(self.view_button)
         header_layout.addWidget(self.menu_button)
-        header_layout.addWidget(self.close_button)
         self.header.setLayout(header_layout)
 
         self.tab_bar = QFrame()
@@ -159,21 +148,21 @@ class CategoryContainer(QWidget):
         self.setStyleSheet(
             """
             QFrame#floatingContainer {
-                background-color: rgba(245, 245, 230, 38);
-                border: 1px solid rgba(255, 255, 255, 170);
-                border-radius: 0;
+                background-color: rgba(248, 252, 255, 64);
+                border: 1px solid rgba(255, 255, 255, 190);
+                border-radius: 8px;
             }
 
             QWidget#containerHeader {
-                background-color: rgba(255, 255, 255, 55);
-                border-bottom: 1px solid rgba(255, 255, 255, 120);
+                background-color: rgba(255, 255, 255, 78);
+                border-bottom: 1px solid rgba(255, 255, 255, 145);
                 min-height: 30px;
                 max-height: 30px;
             }
 
             QFrame#containerTabBar {
-                background-color: rgba(255, 255, 255, 38);
-                border-bottom: 1px solid rgba(255, 255, 255, 72);
+                background-color: rgba(255, 255, 255, 52);
+                border-bottom: 1px solid rgba(255, 255, 255, 96);
                 min-height: 30px;
                 max-height: 30px;
             }
@@ -200,7 +189,7 @@ class CategoryContainer(QWidget):
                 background-color: transparent;
                 color: #111111;
                 border: 0;
-                border-right: 1px solid rgba(255, 255, 255, 72);
+                border-right: 1px solid rgba(255, 255, 255, 96);
                 border-radius: 0;
                 padding: 0 10px;
                 font-size: 12px;
@@ -210,12 +199,12 @@ class CategoryContainer(QWidget):
             }
 
             QPushButton#activeContainerTabButton {
-                background-color: rgba(255, 255, 255, 62);
+                background-color: rgba(255, 255, 255, 96);
                 font-weight: 700;
             }
 
             QPushButton#containerTabButton:hover {
-                background-color: rgba(255, 255, 255, 34);
+                background-color: rgba(255, 255, 255, 66);
             }
 
             QScrollArea#containerScrollArea {
@@ -225,7 +214,7 @@ class CategoryContainer(QWidget):
             }
 
             QScrollArea#containerScrollArea QScrollBar:vertical {
-                background-color: rgba(255, 255, 255, 24);
+                background-color: rgba(255, 255, 255, 32);
                 border: 0;
                 width: 12px;
                 margin: 0;
@@ -274,13 +263,13 @@ class CategoryContainer(QWidget):
                 background-color: transparent;
                 color: #111111;
                 border: 0;
-                border-radius: 0;
+                border-radius: 5px;
                 padding: 0;
                 font-size: 14px;
             }
 
             QPushButton#containerToolButton:hover {
-                background-color: rgba(255, 255, 255, 36);
+                background-color: rgba(255, 255, 255, 76);
             }
 
             QPushButton#containerToolButton:disabled {
@@ -299,11 +288,10 @@ class CategoryContainer(QWidget):
             }
 
             QToolButton#appButton {
-                background: transparent;
-                background-color: transparent;
+                background-color: rgba(255, 255, 255, 22);
                 color: #111111;
                 border: 0;
-                border-radius: 0;
+                border-radius: 7px;
                 font-size: 12px;
                 padding: 4px;
                 min-width: 82px;
@@ -313,12 +301,17 @@ class CategoryContainer(QWidget):
             }
 
             QToolButton#appButton:hover {
-                background-color: rgba(255, 255, 255, 28);
+                background-color: rgba(255, 255, 255, 72);
+            }
+
+            QToolButton#appButton[dragTarget="true"],
+            QToolButton#appRowButton[dragTarget="true"] {
+                background-color: rgba(226, 242, 255, 210);
+                border: 2px solid rgba(49, 133, 255, 230);
             }
 
             QToolButton#appRowButton {
-                background: transparent;
-                background-color: transparent;
+                background-color: rgba(255, 255, 255, 18);
                 color: #111111;
                 border: 0;
                 border-radius: 6px;
@@ -329,24 +322,59 @@ class CategoryContainer(QWidget):
             }
 
             QToolButton#appRowButton:hover {
-                background-color: rgba(255, 255, 255, 34);
+                background-color: rgba(255, 255, 255, 72);
             }
             """
         )
 
     def restore_geometry(self):
         containers = self.assistant.config.setdefault("containers", {})
-        cfg = containers.get(self.container_key, containers.get(str(self.box_index), {}))
+        cfg = containers.get(self.container_key, {})
         collapsed = bool(cfg.get("collapsed", False))
         if cfg:
+            screen = QGuiApplication.primaryScreen()
+            geo = screen.availableGeometry() if screen else None
             width = int(cfg.get("width", 360))
             height = int(cfg.get("height", 230))
+            expanded_width = int(cfg.get("expanded_width", width))
+            expanded_height = int(cfg.get("expanded_height", height if not collapsed else 230))
+
+            if geo and "x_ratio" in cfg and "y_ratio" in cfg:
+                width_ratio = float(cfg.get("width_ratio", 0))
+                height_ratio = float(cfg.get("height_ratio", 0))
+                expanded_width_ratio = float(cfg.get("expanded_width_ratio", width_ratio))
+                expanded_height_ratio = float(cfg.get("expanded_height_ratio", height_ratio))
+
+                if width_ratio > 0:
+                    width = int(geo.width() * width_ratio)
+                if height_ratio > 0:
+                    height = int(geo.height() * height_ratio)
+                if expanded_width_ratio > 0:
+                    expanded_width = int(geo.width() * expanded_width_ratio)
+                if expanded_height_ratio > 0:
+                    expanded_height = int(geo.height() * expanded_height_ratio)
+
+                width = min(max(width, self.MIN_WIDTH), max(self.MIN_WIDTH, geo.width()))
+                height = min(max(height, self.minimum_resize_height()), max(self.minimum_resize_height(), geo.height()))
+                expanded_width = min(max(expanded_width, self.MIN_WIDTH), max(self.MIN_WIDTH, geo.width()))
+                expanded_height = min(max(expanded_height, self.MIN_HEIGHT), max(self.MIN_HEIGHT, geo.height()))
+
+                max_x_space = max(1, geo.width() - width)
+                max_y_space = max(1, geo.height() - height)
+                x = geo.left() + int(max_x_space * float(cfg.get("x_ratio", 0)))
+                y = geo.top() + int(max_y_space * float(cfg.get("y_ratio", 0)))
+                x = max(geo.left(), min(x, geo.right() - width + 1))
+                y = max(geo.top(), min(y, geo.bottom() - height + 1))
+            else:
+                x = int(cfg.get("x", 80))
+                y = int(cfg.get("y", 80))
+
             self.expanded_size = QSize(
-                int(cfg.get("expanded_width", width)),
-                int(cfg.get("expanded_height", height if not collapsed else 230)),
+                expanded_width,
+                expanded_height,
             )
             self.resize(width, height)
-            self.move(int(cfg.get("x", 80)), int(cfg.get("y", 80)))
+            self.move(x, y)
             self.set_collapsed(collapsed, save=False)
             return
 
@@ -367,18 +395,37 @@ class CategoryContainer(QWidget):
     def save_geometry(self):
         self.container_key = box_model.group_key_for_indices(self.assistant.config, self.member_indices)
         cfg = self.assistant.config.setdefault("containers", {}).setdefault(self.container_key, {})
-        cfg.update(
-            {
-                "x": self.x(),
-                "y": self.y(),
-                "width": self.width(),
-                "height": self.height(),
-                "collapsed": self.is_collapsed(),
-                "expanded_width": self.expanded_size.width(),
-                "expanded_height": self.expanded_size.height(),
-            }
-        )
+        geometry = {
+            "x": self.x(),
+            "y": self.y(),
+            "width": self.width(),
+            "height": self.height(),
+            "collapsed": self.is_collapsed(),
+            "expanded_width": self.expanded_size.width(),
+            "expanded_height": self.expanded_size.height(),
+        }
+
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        geo = screen.availableGeometry() if screen else None
+        if geo:
+            max_x_space = max(1, geo.width() - self.width())
+            max_y_space = max(1, geo.height() - self.height())
+            geometry.update(
+                {
+                    "screen_width": geo.width(),
+                    "screen_height": geo.height(),
+                    "x_ratio": max(0, min(1, (self.x() - geo.left()) / max_x_space)),
+                    "y_ratio": max(0, min(1, (self.y() - geo.top()) / max_y_space)),
+                    "width_ratio": max(0, min(1, self.width() / max(1, geo.width()))),
+                    "height_ratio": max(0, min(1, self.height() / max(1, geo.height()))),
+                    "expanded_width_ratio": max(0, min(1, self.expanded_size.width() / max(1, geo.width()))),
+                    "expanded_height_ratio": max(0, min(1, self.expanded_size.height() / max(1, geo.height()))),
+                }
+            )
+
+        cfg.update(geometry)
         save_config(self.assistant.config)
+        self.assistant.schedule_automatic_layout_snapshot()
 
     def is_collapsed(self):
         return self.collapsed
@@ -406,6 +453,10 @@ class CategoryContainer(QWidget):
         return edges
 
     def update_resize_cursor(self, global_pos):
+        if self.assistant.layout_locked():
+            self.unsetCursor()
+            return
+
         if self.dragging or self.resizing:
             return
 
@@ -422,10 +473,14 @@ class CategoryContainer(QWidget):
             self.unsetCursor()
 
     def begin_resize(self, global_pos):
+        if self.assistant.layout_locked():
+            return False
+
         self.resize_edges = self.edges_at_global_pos(global_pos)
         if not self.resize_edges:
             return False
 
+        self.assistant.remember_state("调整收纳盒布局")
         self.resizing = True
         self.resize_start_position = global_pos
         self.resize_start_geometry = self.geometry()
@@ -518,11 +573,27 @@ class CategoryContainer(QWidget):
     def toggle_view_mode(self):
         self.assistant.toggle_box_view_mode(self.box_index)
 
+    def set_drag_target_button(self, button):
+        if self.drag_target_button is button:
+            return
+
+        if self.drag_target_button:
+            self.drag_target_button.set_drag_target(False)
+        self.drag_target_button = button
+        if self.drag_target_button:
+            self.drag_target_button.set_drag_target(True)
+
+    def clear_drag_target_button(self):
+        self.set_drag_target_button(None)
+
     def show_container_menu(self, global_pos=None):
         menu = QMenu(self)
         menu.setStyleSheet(POPUP_MENU_STYLE)
         box = self.current_box()
         box_name = box.get("name", "未命名") if box else "未命名"
+
+        lock_action = QAction("解锁布局" if self.assistant.layout_locked() else "锁定布局", self)
+        lock_action.triggered.connect(self.assistant.toggle_layout_lock)
 
         toggle_action = QAction("显示里面的软件" if self.is_collapsed() else "隐藏里面的软件", self)
         toggle_action.triggered.connect(self.toggle_collapsed)
@@ -530,15 +601,35 @@ class CategoryContainer(QWidget):
         refresh_action = QAction("同步收纳内容", self)
         refresh_action.triggered.connect(lambda checked=False: self.assistant.sync_desktop(show_message=True))
 
+        manage_action = QAction("管理收纳盒内容", self)
+        manage_action.triggered.connect(lambda checked=False: self.assistant.manage_box(self.box_index))
+
         view_action = QAction("切换为列表视图" if self.assistant.box_view_mode(self.box_index) == "grid" else "切换为图标视图", self)
         view_action.triggered.connect(lambda checked=False: self.assistant.toggle_box_view_mode(self.box_index))
 
+        rename_action = QAction("重命名收纳盒", self)
+        rename_action.triggered.connect(lambda checked=False: self.assistant.rename_box(self.box_index))
+
         dissolve_action = QAction("解散收纳盒", self)
         dissolve_action.triggered.connect(lambda checked=False: self.assistant.dissolve_box(self.box_index))
+        dissolve_action.setEnabled(not self.assistant.layout_locked())
 
+        save_layout_action = QAction("保存当前布局", self)
+        save_layout_action.triggered.connect(lambda checked=False: self.assistant.save_layout(show_message=True))
+
+        apply_layout_action = QAction("应用保存布局", self)
+        apply_layout_action.triggered.connect(self.assistant.apply_saved_layout)
+
+        menu.addAction(lock_action)
+        menu.addAction(save_layout_action)
+        menu.addAction(apply_layout_action)
+        menu.addSeparator()
         menu.addAction(toggle_action)
+        menu.addAction(manage_action)
         menu.addAction(refresh_action)
         menu.addAction(view_action)
+        self.assistant.add_sort_actions(menu, self.box_index)
+        menu.addAction(rename_action)
         menu.addSeparator()
         menu.addAction(dissolve_action)
         if global_pos is None:
@@ -581,6 +672,9 @@ class CategoryContainer(QWidget):
             self.tab_layout.addWidget(button, 1)
 
     def handle_tab_drag_finished(self, box_index, global_pos):
+        if self.assistant.layout_locked():
+            return
+
         if len(self.member_indices) < 2:
             return
 
@@ -636,6 +730,7 @@ class CategoryContainer(QWidget):
         if not self.refresh_member_indices():
             return
 
+        self.clear_drag_target_button()
         boxes = self.assistant.config.get("boxes", [])
         if not 0 <= self.box_index < len(boxes):
             self.hide()
@@ -643,13 +738,11 @@ class CategoryContainer(QWidget):
 
         box = boxes[self.box_index]
         apps = box.get("apps", [])
+        app_groups = box_model.app_display_groups(apps)
         box_name = box.get("name", "未命名")
         self.title_label.setText(box_name)
-        self.count_label.setText(f"{len(apps)} 个")
-        self.close_button.setToolTip("解散这个收纳盒")
+        self.count_label.setText(f"{len(app_groups)} 个")
         view_mode = self.assistant.box_view_mode(self.box_index)
-        self.view_button.setText("▦" if view_mode == "list" else "☷")
-        self.view_button.setToolTip("切换为图标视图" if view_mode == "list" else "切换为列表视图")
         self.apply_title_color()
         self.rebuild_tabs()
 
@@ -667,9 +760,12 @@ class CategoryContainer(QWidget):
             return
 
         columns = 1 if view_mode == "list" else max(2, min(5, max(1, self.width() - 28) // 112))
-        for app_index, app in enumerate(apps):
+        for display_index, group in enumerate(app_groups):
+            app = group["app"]
+            app_index = group["app_index"]
+            display_name = app.get("name", "未命名")
             button = self.assistant.create_app_button(
-                app.get("name", "未命名"),
+                display_name,
                 app.get("path", ""),
                 self.box_index,
                 app_index,
@@ -678,9 +774,9 @@ class CategoryContainer(QWidget):
             button.setAcceptDrops(True)
             button.installEventFilter(self)
             if view_mode == "list":
-                self.app_grid.addWidget(button, app_index, 0)
+                self.app_grid.addWidget(button, display_index, 0)
             else:
-                self.app_grid.addWidget(button, app_index // columns, app_index % columns)
+                self.app_grid.addWidget(button, display_index // columns, display_index % columns)
 
     def accepts_mime(self, mime_data):
         return mime_data.hasFormat(APP_MIME_TYPE) or mime_data.hasUrls()
@@ -724,11 +820,17 @@ class CategoryContainer(QWidget):
 
         if event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
             if self.accepts_mime(event.mimeData()):
+                self.set_drag_target_button(watched if isinstance(watched, AppButton) else None)
                 event.acceptProposedAction()
                 return True
 
+        if event.type() == QEvent.Type.DragLeave:
+            if watched in (self.app_container, self.scroll_area.viewport()) or watched is self.drag_target_button:
+                self.clear_drag_target_button()
+                return True
+
         if event.type() == QEvent.Type.Drop:
-            if self.handle_drop_event(event):
+            if self.handle_drop_event(event, watched):
                 return True
 
         return super().eventFilter(watched, event)
@@ -742,22 +844,51 @@ class CategoryContainer(QWidget):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        self.handle_drop_event(event)
+        self.handle_drop_event(event, self)
 
-    def handle_drop_event(self, event):
+    def drop_position_in_app_container(self, event, watched):
+        position = event.position().toPoint()
+        if watched is self.app_container:
+            return position
+        if isinstance(watched, QWidget):
+            return watched.mapTo(self.app_container, position)
+        return position
+
+    def drop_target_app_index(self, event, watched):
+        position = self.drop_position_in_app_container(event, watched)
+        buttons = []
+        for index in range(self.app_grid.count()):
+            widget = self.app_grid.itemAt(index).widget()
+            if isinstance(widget, AppButton) and widget.box_index == self.box_index:
+                buttons.append(widget)
+
+        buttons.sort(key=lambda button: button.app_index)
+        for button in buttons:
+            rect = button.geometry()
+            if position.y() < rect.top():
+                return button.app_index
+            if rect.top() <= position.y() <= rect.bottom() and position.x() < rect.center().x():
+                return button.app_index
+
+        return len(buttons)
+
+    def handle_drop_event(self, event, watched=None):
         mime_data = event.mimeData()
         if mime_data.hasFormat(APP_MIME_TYPE):
+            self.clear_drag_target_button()
             data = bytes(mime_data.data(APP_MIME_TYPE)).decode("utf-8")
             try:
                 source_box, source_app = [int(part) for part in data.split(":", 1)]
             except ValueError:
                 return False
 
-            self.assistant.move_app(source_box, source_app, self.box_index)
+            target_app = self.drop_target_app_index(event, watched) if source_box == self.box_index else None
+            self.assistant.move_app(source_box, source_app, self.box_index, target_app)
             event.acceptProposedAction()
             return True
 
         if mime_data.hasUrls():
+            self.clear_drag_target_button()
             paths = [Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile()]
             if not paths:
                 return False
@@ -785,7 +916,12 @@ class CategoryContainer(QWidget):
             event.accept()
             return
 
-        if event.button() == Qt.LeftButton and self.header.geometry().contains(event.position().toPoint()):
+        if (
+            event.button() == Qt.LeftButton
+            and not self.assistant.layout_locked()
+            and self.header.geometry().contains(event.position().toPoint())
+        ):
+            self.assistant.remember_state("调整收纳盒布局")
             self.dragging = True
             self.drag_position = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
@@ -809,7 +945,7 @@ class CategoryContainer(QWidget):
 
         if self.dragging:
             self.dragging = False
-            if self.assistant.maybe_merge_container(self):
+            if not self.assistant.layout_locked() and self.assistant.maybe_merge_container(self):
                 event.accept()
                 return
             self.save_geometry()

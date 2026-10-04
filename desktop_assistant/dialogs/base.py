@@ -41,7 +41,7 @@ class PopupDialog(QDialog):
 
 
 class TextInputDialog(QDialog):
-    def __init__(self, title, message, parent=None):
+    def __init__(self, title, message, parent=None, default_text=""):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
@@ -63,6 +63,8 @@ class TextInputDialog(QDialog):
 
         self.input = QLineEdit()
         self.input.setObjectName("selectionInput")
+        self.input.setText(default_text)
+        self.input.selectAll()
         self.input.returnPressed.connect(self.accept)
         layout.addWidget(self.input)
 
@@ -100,8 +102,8 @@ def ask_confirmation(parent, title, message):
     return dialog.exec() == QDialog.Accepted and bool(dialog.chosen_value)
 
 
-def ask_text(parent, title, message):
-    dialog = TextInputDialog(title, message, parent)
+def ask_text(parent, title, message, default_text=""):
+    dialog = TextInputDialog(title, message, parent, default_text)
     if dialog.exec() != QDialog.Accepted:
         return "", False
     return dialog.text_value(), True

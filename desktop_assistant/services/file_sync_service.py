@@ -5,10 +5,10 @@ from PySide6.QtCore import QFileSystemWatcher, QTimer
 from desktop_assistant.constants import ALL_BOXES_VIEW_INDEX
 from desktop_assistant.dialogs import show_info
 from desktop_assistant.storage import (
-    SHORTCUT_STORAGE_DIR,
     desktop_dirs,
     save_config,
     scan_desktop_apps,
+    storage_dirs,
 )
 
 
@@ -29,8 +29,7 @@ class FileSyncService:
     def refresh_watches(self):
         watched = set(self.watcher.directories())
         targets = {str(path) for path in desktop_dirs()}
-        if SHORTCUT_STORAGE_DIR.exists():
-            targets.add(str(SHORTCUT_STORAGE_DIR))
+        targets.update(str(path) for path in storage_dirs())
 
         stale = list(watched - targets)
         if stale:
